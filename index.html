@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mess coupons</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <section class="demo-controls" aria-label="Demo controls">
+        <button
+          type="button"
+          id="demo-toggle"
+          class="demo-toggle"
+          aria-expanded="false"
+          aria-controls="demo-panel"
+        >
+          <span class="demo-toggle-title">Demo controls</span>
+          <span id="demo-summary" class="demo-summary">4:45 pm · Aarav Mehta</span>
+          <span class="demo-chevron" aria-hidden="true">▾</span>
+        </button>
+
+        <div id="demo-panel" class="demo-panel" hidden>
+          <div class="demo-field">
+            <label for="demo-time-select">Demo time</label>
+            <select id="demo-time-select">
+              <option value="480">8:00 am</option>
+              <option value="660">11:00 am</option>
+              <option value="780">1:00 pm</option>
+              <option value="1005" selected>4:45 pm</option>
+              <option value="1200">8:00 pm</option>
+              <option value="1350">10:30 pm</option>
+              <option value="real time">Use real time</option>
+            </select>
+          </div>
+
+          <div class="demo-field">
+            <label for="demo-student-select">Student</label>
+            <select id="demo-student-select"></select>
+          </div>
+
+          <button type="button" id="demo-reset-btn" class="btn-secondary demo-reset-btn">
+            Reset demo
+          </button>
+        </div>
+      </section>
+
+      <main id="view-root" class="view-root" tabindex="-1"></main>
+
+      <nav class="tab-bar" aria-label="Primary">
+        <button type="button" class="tab-btn" data-tab="student" aria-current="page">
+          Student
+        </button>
+        <button type="button" class="tab-btn" data-tab="volunteer">
+          Volunteer
+        </button>
+        <button type="button" class="tab-btn" data-tab="admin">
+          Admin
+        </button>
+      </nav>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
