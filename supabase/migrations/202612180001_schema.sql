@@ -2,7 +2,7 @@
 -- All business dates and meal-slot checks use the Asia/Kolkata timezone
 -- and the Postgres server clock (now()).
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 
 -- Helper: current timestamp in Asia/Kolkata (wall-clock timestamp without tz)
 CREATE OR REPLACE FUNCTION public.ist_now()
@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS public.coupons (
 
 -- 5. Short-lived QR tokens (server-generated random token + server clock timestamps)
 CREATE TABLE IF NOT EXISTS public.qr_tokens (
-  token TEXT PRIMARY KEY DEFAULT encode(gen_random_bytes(24), 'hex'),
+  token TEXT PRIMARY KEY DEFAULT encode(extensions.gen_random_bytes(24), 'hex'),
   student_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   meal TEXT NOT NULL CHECK (meal IN ('breakfast', 'lunch', 'snacks', 'dinner')),
   date DATE NOT NULL DEFAULT public.ist_today(),

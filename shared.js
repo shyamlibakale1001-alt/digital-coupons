@@ -74,7 +74,7 @@ const MEALS = {
 const MEAL_ORDER = ["breakfast", "lunch", "snacks", "dinner"];
 
 const DEFAULT_DEMO_TIME = 16 * 60 + 45; // 4:45 pm (1005)
-const DEFAULT_STUDENT_ID = "aarav";
+const DEFAULT_STUDENT_ID = "shyamli";
 const MONTHLY_COUPON_TOTAL = 30;
 const TOKEN_TTL_MS = 60 * 1000;
 const STORAGE_KEY = "mess_coupons_state_v1";
@@ -92,9 +92,9 @@ const DEMO_TIME_LABELS = {
 
 const INITIAL_STUDENTS = [
   {
-    id: "aarav",
-    name: "Aarav Mehta",
-    roll: "23CS1014",
+    id: "shyamli",
+    name: "Shyamli Bakale",
+    roll: "E26B07F0813",
     room: "B-214",
     block: "B",
     coupons: { breakfast: 24, lunch: 22, snacks: 25, dinner: 23 },
@@ -108,9 +108,9 @@ const INITIAL_STUDENTS = [
     ],
   },
   {
-    id: "riya",
-    name: "Riya Kulkarni",
-    roll: "23EC1042",
+    id: "janhavi",
+    name: "Janhavi Sharma",
+    roll: "E26B07F0816",
     room: "B-108",
     block: "B",
     coupons: { breakfast: 20, lunch: 18, snacks: 22, dinner: 19 },
@@ -122,9 +122,9 @@ const INITIAL_STUDENTS = [
     ],
   },
   {
-    id: "kabir",
-    name: "Kabir Singh",
-    roll: "24ME1008",
+    id: "abhinandan",
+    name: "Abhinandan Rathore",
+    roll: "E26B07F0596",
     room: "A-305",
     block: "A",
     coupons: { breakfast: 30, lunch: 30, snacks: 30, dinner: 30 },
@@ -132,9 +132,9 @@ const INITIAL_STUDENTS = [
     history: [],
   },
   {
-    id: "sneha",
-    name: "Sneha Patil",
-    roll: "23EE1029",
+    id: "aanya",
+    name: "Aanya Ahuja",
+    roll: "E26B07F0758",
     room: "A-112",
     block: "A",
     coupons: { breakfast: 10, lunch: 8, snacks: 12, dinner: 9 },
@@ -146,9 +146,9 @@ const INITIAL_STUDENTS = [
     ],
   },
   {
-    id: "dev",
-    name: "Dev Sharma",
-    roll: "22CE1051",
+    id: "tanmay",
+    name: "Tanmay Gahlot",
+    roll: "E26B07F0588",
     room: "C-221",
     block: "C",
     coupons: { breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
@@ -159,9 +159,9 @@ const INITIAL_STUDENTS = [
     ],
   },
   {
-    id: "ananya",
-    name: "Ananya Rao",
-    roll: "23CS1088",
+    id: "sapna",
+    name: "Sapna Talke",
+    roll: "E26B07F0703",
     room: "B-317",
     block: "B",
     coupons: { breakfast: 15, lunch: 14, snacks: 16, dinner: 15 },
