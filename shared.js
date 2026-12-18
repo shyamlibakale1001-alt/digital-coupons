@@ -5,8 +5,8 @@
  * ONLY put the public anon key here — NEVER put the service_role key in frontend code.
  */
 const SUPABASE_CONFIG = {
-  url: "",
-  anonKey: "",
+  url: "https://clrgoylrsyiblfzjptts.supabase.co",
+  anonKey: "sb_publishable_981TwwoPx5I2H-A-OwtRwA_qhOtyqXA",
 };
 
 const ROLE_HOME_PAGES = {
