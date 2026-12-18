@@ -6,7 +6,7 @@
     <title>Mess coupons</title>
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
+  <body data-page="student">
     <div class="app-shell">
       <section class="demo-controls" aria-label="Demo controls">
         <button
@@ -47,21 +47,9 @@
       </section>
 
       <main id="view-root" class="view-root" tabindex="-1"></main>
-
-      <nav class="tab-bar" aria-label="Primary">
-        <button type="button" class="tab-btn" data-tab="student" aria-current="page">
-          Student
-        </button>
-        <button type="button" class="tab-btn" data-tab="volunteer">
-          Volunteer
-        </button>
-        <button type="button" class="tab-btn" data-tab="admin">
-          Admin
-        </button>
-      </nav>
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
-    <script src="app.js"></script>
+    <script src="shared.js"></script>
   </body>
 </html>

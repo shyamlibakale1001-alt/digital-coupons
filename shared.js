@@ -1,6 +1,18 @@
 "use strict";
 
 /**
+ * Prototype PIN gate configuration.
+ * NOTE: This is a prototype gate only and NOT real security, because the PINs
+ * are visible in the client-side source code.
+ */
+const PAGE_PINS = {
+  volunteer: "2580",
+  admin: "1357",
+};
+
+const PIN_STORAGE_PREFIX = "mess_coupons_pin_";
+
+/**
  * Meal definitions with windows stored as minutes since midnight.
  * Window is open when start <= time < end.
  */
@@ -39,6 +51,10 @@ const MEAL_ORDER = ["breakfast", "lunch", "snacks", "dinner"];
 
 const DEFAULT_DEMO_TIME = 16 * 60 + 45; // 4:45 pm (1005)
 const DEFAULT_STUDENT_ID = "aarav";
+const MONTHLY_COUPON_TOTAL = 30;
+const TOKEN_TTL_MS = 60 * 1000;
+const STORAGE_KEY = "mess_coupons_state_v1";
+const VOLUNTEER_USED_KEY = "mess_coupons_volunteer_used_v1";
 
 const DEMO_TIME_LABELS = {
   480: "8:00 am",
@@ -140,17 +156,14 @@ function cloneStudents(students) {
     coupons: { ...s.coupons },
     usedToday: { ...s.usedToday },
     history: s.history.map((h) => ({ ...h })),
-    latestToken: null,
+    latestToken: s.latestToken ? { ...s.latestToken } : null,
   }));
 }
 
-const TOKEN_TTL_MS = 60 * 1000;
-
 /**
- * Single shared application state.
+ * Shared state (persisted in localStorage) + per-tab UI state.
  */
 const state = {
-  activeTab: "student",
   demoControlsOpen: false,
   demoTime: DEFAULT_DEMO_TIME,
   selectedStudentId: DEFAULT_STUDENT_ID,
@@ -160,9 +173,99 @@ const state = {
   scanResult: null,
   manualQuery: "",
   manualSelectedId: null,
+  pinError: "",
 };
 
 let resultTimerId = null;
+let qrTimerId = null;
+
+function isPageUnlocked(page) {
+  if (!PAGE_PINS[page]) return true;
+  try {
+    if (typeof sessionStorage === "undefined") return false;
+    return sessionStorage.getItem(PIN_STORAGE_PREFIX + page) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function unlockPage(page, enteredPin) {
+  const expected = PAGE_PINS[page];
+  if (!expected) return true;
+
+  if (String(enteredPin).trim() === expected) {
+    state.pinError = "";
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(PIN_STORAGE_PREFIX + page, "1");
+      }
+    } catch (_) {
+      // Ignore sessionStorage errors
+    }
+    return true;
+  }
+
+  state.pinError = "Incorrect PIN. Please try again.";
+  return false;
+}
+
+function lockPage(page) {
+  state.pinError = "";
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem(PIN_STORAGE_PREFIX + page);
+    }
+  } catch (_) {
+    // Ignore sessionStorage errors
+  }
+}
+
+function saveState() {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const payload = {
+      demoTime: state.demoTime,
+      selectedStudentId: state.selectedStudentId,
+      students: state.students,
+      scanLog: state.scanLog,
+      qrPanel: state.qrPanel,
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch (_) {
+    // Ignore storage errors (private mode, quota, etc.)
+  }
+}
+
+function loadState() {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return;
+
+    if (parsed.demoTime === "real time" || typeof parsed.demoTime === "number") {
+      state.demoTime = parsed.demoTime;
+    }
+    if (typeof parsed.selectedStudentId === "string") {
+      state.selectedStudentId = parsed.selectedStudentId;
+    }
+    if (Array.isArray(parsed.students) && parsed.students.length > 0) {
+      state.students = cloneStudents(parsed.students);
+    }
+    if (Array.isArray(parsed.scanLog)) {
+      state.scanLog = parsed.scanLog;
+    }
+    if (parsed.qrPanel && typeof parsed.qrPanel === "object") {
+      state.qrPanel = {
+        open: Boolean(parsed.qrPanel.open),
+        meal: parsed.qrPanel.meal || null,
+      };
+    }
+  } catch (_) {
+    // Keep current in-memory state if storage read/parse fails
+  }
+}
 
 function clearScanResult() {
   if (resultTimerId !== null) {
@@ -184,6 +287,8 @@ function resetData() {
   state.manualQuery = "";
   state.manualSelectedId = null;
   clearScanResult();
+  clearVolunteerUsed();
+  saveState();
 }
 
 /**
@@ -257,8 +362,6 @@ function formatTodayDate() {
   });
 }
 
-const MONTHLY_COUPON_TOTAL = 30;
-
 function getTodayIsoDate() {
   const now = new Date();
   const y = now.getFullYear();
@@ -267,14 +370,37 @@ function getTodayIsoDate() {
   return `${y}-${m}-${d}`;
 }
 
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function generateToken(student, mealKey) {
   const dateStr = getTodayIsoDate();
-  const randomVal = Math.random().toString(36).slice(2, 8);
-  const token = `${student.id}|${mealKey}|${dateStr}|${randomVal}`;
   const issuedAt = Date.now();
+  const randomVal = Math.random().toString(36).slice(2, 8);
+  const token = `${student.id}|${mealKey}|${dateStr}|${issuedAt}|${randomVal}`;
   student.latestToken = { token, meal: mealKey, issuedAt };
+  saveState();
   return student.latestToken;
 }
+
+function parseToken(tokenStr) {
+  if (typeof tokenStr !== "string") return null;
+  const parts = tokenStr.trim().split("|");
+  if (parts.length !== 5) return null;
+  const [studentId, mealKey, dateStr, issuedAtRaw, nonce] = parts;
+  const issuedAt = Number(issuedAtRaw);
+  if (!studentId || !MEALS[mealKey] || !dateStr || !Number.isFinite(issuedAt) || !nonce) {
+    return null;
+  }
+  return { studentId, mealKey, dateStr, issuedAt, nonce };
+}
+
+/* --- Student View --- */
 
 function renderQrPanel(student) {
   if (!state.qrPanel.open || !state.qrPanel.meal) {
@@ -283,6 +409,7 @@ function renderQrPanel(student) {
   const mealKey = state.qrPanel.meal;
   if (status(student, mealKey) !== "available") {
     state.qrPanel = { open: false, meal: null };
+    saveState();
     return "";
   }
 
@@ -417,8 +544,8 @@ function renderStudentView() {
     <header class="student-header">
       <div class="student-header-top">
         <div>
-          <h1 class="student-name">${student.name}</h1>
-          <p class="student-meta">Room ${student.room} · Block ${student.block} · ${student.roll}</p>
+          <h1 class="student-name">${escapeHtml(student.name)}</h1>
+          <p class="student-meta">Room ${escapeHtml(student.room)} · Block ${escapeHtml(student.block)} · ${escapeHtml(student.roll)}</p>
         </div>
       </div>
       <p class="student-date">${todayStr}</p>
@@ -444,56 +571,6 @@ function renderStudentView() {
     </section>
   `;
 }
-
-/* --- App Shell Rendering & Events --- */
-
-const VIEW_TITLES = {
-  student: "Student view",
-  volunteer: "Volunteer view",
-  admin: "Admin view",
-};
-
-function renderDemoControls() {
-  const toggleBtn = document.getElementById("demo-toggle");
-  const panel = document.getElementById("demo-panel");
-  const summary = document.getElementById("demo-summary");
-  const timeSelect = document.getElementById("demo-time-select");
-  const studentSelect = document.getElementById("demo-student-select");
-
-  if (!toggleBtn || !panel || !summary || !timeSelect || !studentSelect) {
-    return;
-  }
-
-  toggleBtn.setAttribute("aria-expanded", String(state.demoControlsOpen));
-  panel.hidden = !state.demoControlsOpen;
-
-  timeSelect.value = String(state.demoTime);
-
-  if (studentSelect.options.length === 0) {
-    studentSelect.innerHTML = state.students
-      .map((s) => `<option value="${s.id}">${s.name} (${s.room})</option>`)
-      .join("");
-  }
-  studentSelect.value = state.selectedStudentId;
-
-  const student = getSelectedStudent();
-  const timeLabel = DEMO_TIME_LABELS[state.demoTime] || "Custom";
-  summary.textContent = `${timeLabel} · ${student.name}`;
-}
-
-function renderTabs() {
-  const tabButtons = document.querySelectorAll(".tab-btn");
-  tabButtons.forEach((btn) => {
-    const isActive = btn.dataset.tab === state.activeTab;
-    if (isActive) {
-      btn.setAttribute("aria-current", "page");
-    } else {
-      btn.removeAttribute("aria-current");
-    }
-  });
-}
-
-let qrTimerId = null;
 
 function stopQrTimer() {
   if (qrTimerId !== null) {
@@ -541,7 +618,7 @@ function updateQrCountdown() {
 
 function syncStudentQrPanel() {
   stopQrTimer();
-  if (state.activeTab !== "student" || !state.qrPanel.open) return;
+  if (getPageType() !== "student" || !state.qrPanel.open) return;
 
   const student = getSelectedStudent();
   if (student.latestToken) {
@@ -550,7 +627,55 @@ function syncStudentQrPanel() {
   qrTimerId = setInterval(updateQrCountdown, 250);
 }
 
-/* --- Volunteer Scan Validation & View --- */
+/* --- Volunteer Counter Storage & Token Validation --- */
+/**
+ * LIMITATION: Without a backend, the volunteer counter tracks used tokens in its
+ * own browser storage (VOLUNTEER_USED_KEY). A student's separate phone will NOT
+ * automatically flip to "Used" unless both pages share the same browser storage.
+ */
+
+function loadVolunteerUsed() {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(VOLUNTEER_USED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function getVolunteerUsedTime(dateStr, studentId, mealKey) {
+  const map = loadVolunteerUsed();
+  const dayMap = map[dateStr];
+  if (!dayMap || typeof dayMap !== "object") return null;
+  return dayMap[`${studentId}:${mealKey}`] || null;
+}
+
+function setVolunteerUsedTime(dateStr, studentId, mealKey, timeStr) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const map = loadVolunteerUsed();
+    if (!map[dateStr] || typeof map[dateStr] !== "object") {
+      map[dateStr] = {};
+    }
+    map[dateStr][`${studentId}:${mealKey}`] = timeStr;
+    localStorage.setItem(VOLUNTEER_USED_KEY, JSON.stringify(map));
+  } catch (_) {
+    // Ignore storage errors
+  }
+}
+
+function clearVolunteerUsed() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(VOLUNTEER_USED_KEY);
+    }
+  } catch (_) {
+    // Ignore storage errors
+  }
+}
 
 function scheduleResultClear() {
   if (resultTimerId !== null) {
@@ -560,7 +685,7 @@ function scheduleResultClear() {
     resultTimerId = setTimeout(() => {
       resultTimerId = null;
       state.scanResult = null;
-      if (state.activeTab === "volunteer") {
+      if (getPageType() === "volunteer") {
         render();
       }
     }, 3000);
@@ -578,25 +703,29 @@ function recordScanLog(student, mealKey, result, manual = false) {
   });
 }
 
-function validateAndScanSelectedStudent() {
-  const student = getSelectedStudent();
+function validateTokenString(tokenStr) {
+  const parsed = parseToken(tokenStr);
+  const selectedFallback = getSelectedStudent();
   const currentMeal = getCurrentMeal();
-  const tokenObj = student.latestToken;
 
-  // Determine which meal this scan is for (token's meal, or current slot, or fallback)
+  const student = parsed
+    ? state.students.find((s) => s.id === parsed.studentId)
+    : null;
   const mealKey =
-    (tokenObj && tokenObj.meal) ||
+    (parsed && parsed.mealKey) ||
     (currentMeal && currentMeal.key) ||
     "snacks";
   const meal = MEALS[mealKey];
+  const displayStudent = student || selectedFallback;
 
   const finish = (allowed, statusLabel, reason) => {
-    recordScanLog(student, mealKey, statusLabel, false);
+    recordScanLog(displayStudent, mealKey, statusLabel, false);
+    saveState();
     state.scanResult = {
       allowed,
       status: statusLabel,
-      studentName: student.name,
-      room: student.room,
+      studentName: displayStudent.name,
+      room: displayStudent.room,
       mealLabel: meal.label,
       reason,
     };
@@ -604,8 +733,14 @@ function validateAndScanSelectedStudent() {
     return state.scanResult;
   };
 
-  // 1. Token older than 60 seconds or not the student's latest
-  if (!tokenObj || Date.now() - tokenObj.issuedAt > TOKEN_TTL_MS) {
+  // 1. Valid format, today's date, and not older than 60 seconds
+  if (
+    !parsed ||
+    !student ||
+    parsed.dateStr !== getTodayIsoDate() ||
+    Date.now() - parsed.issuedAt > TOKEN_TTL_MS ||
+    parsed.issuedAt - Date.now() > 5000
+  ) {
     return finish(false, "QR expired", "Ask the student to refresh their QR.");
   }
 
@@ -628,31 +763,35 @@ function validateAndScanSelectedStudent() {
     );
   }
 
-  // 4. Already used today
-  if (student.usedToday[mealKey]) {
+  // 4. Already used today (checked in volunteer counter's own storage + sample data)
+  const usedAt =
+    getVolunteerUsedTime(parsed.dateStr, student.id, mealKey) ||
+    student.usedToday[mealKey];
+  if (usedAt) {
     return finish(
       false,
       "Already used",
-      `First used today at ${student.usedToday[mealKey]}.`
+      `First used today at ${usedAt}.`
     );
   }
 
   // 5. Allowed
   const usedTime = formatMinutes(time);
+  setVolunteerUsedTime(parsed.dateStr, student.id, mealKey, usedTime);
   student.usedToday[mealKey] = usedTime;
   student.coupons[mealKey] -= 1;
   student.history.unshift({ meal: mealKey, date: "Today", time: usedTime });
-  state.qrPanel = { open: false, meal: null };
+  if (state.selectedStudentId === student.id) {
+    state.qrPanel = { open: false, meal: null };
+  }
 
   return finish(true, "Allowed", `Approved at ${usedTime}.`);
 }
 
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+function validateAndScanSelectedStudent() {
+  const student = getSelectedStudent();
+  const tokenStr = student.latestToken ? student.latestToken.token : "";
+  return validateTokenString(tokenStr);
 }
 
 function approveManually(studentId) {
@@ -666,6 +805,7 @@ function approveManually(studentId) {
   }
 
   const usedTime = formatMinutes(getCurrentMinutes());
+  setVolunteerUsedTime(getTodayIsoDate(), student.id, mealKey, usedTime);
   student.usedToday[mealKey] = usedTime;
   student.coupons[mealKey] -= 1;
   student.history.unshift({ meal: mealKey, date: "Today", time: usedTime });
@@ -675,6 +815,8 @@ function approveManually(studentId) {
   }
 
   recordScanLog(student, mealKey, "Allowed", true);
+  saveState();
+
   state.scanResult = {
     allowed: true,
     status: "Allowed",
@@ -781,9 +923,9 @@ function renderVolunteerView() {
         role="status"
         aria-live="assertive"
       >
-        <p class="result-status">${state.scanResult.status}</p>
-        <p class="result-details">${state.scanResult.studentName} · ${state.scanResult.room} · ${state.scanResult.mealLabel}</p>
-        <p class="result-reason">${state.scanResult.reason}</p>
+        <p class="result-status">${escapeHtml(state.scanResult.status)}</p>
+        <p class="result-details">${escapeHtml(state.scanResult.studentName)} · ${escapeHtml(state.scanResult.room)} · ${escapeHtml(state.scanResult.mealLabel)}</p>
+        <p class="result-reason">${escapeHtml(state.scanResult.reason)}</p>
         <button type="button" id="next-student-btn" class="result-next-btn">
           Next student
         </button>
@@ -797,11 +939,23 @@ function renderVolunteerView() {
       <section class="scanner-card" aria-label="QR scanner">
         <div class="camera-frame">
           <div class="camera-reticle">QR Frame</div>
-          <span class="camera-hint">Reading QR for ${student.name} (${student.room})</span>
+          <span class="camera-hint">Reading QR for ${escapeHtml(student.name)} (${escapeHtml(student.room)})</span>
         </div>
         <button type="button" id="scan-qr-btn" class="btn-primary scan-btn">
           Scan QR
         </button>
+        <form id="paste-token-form" class="paste-token-form">
+          <input
+            type="text"
+            id="paste-token-input"
+            class="search-input"
+            placeholder="Paste token from another device"
+            aria-label="Paste QR token"
+          />
+          <button type="submit" class="btn-secondary paste-token-btn">
+            Check
+          </button>
+        </form>
       </section>
     `;
 
@@ -836,6 +990,8 @@ function renderVolunteerView() {
     </section>
   `;
 }
+
+/* --- Admin View --- */
 
 function renderAdminView() {
   const time = getCurrentMinutes();
@@ -922,11 +1078,92 @@ function renderAdminView() {
   `;
 }
 
+/* --- PIN Screen & Demo Controls & Page Shell --- */
+
+function renderPinScreen(page) {
+  const label = page === "admin" ? "Admin" : "Volunteer";
+  const errorHtml = state.pinError
+    ? `<p class="pin-error" role="alert">${escapeHtml(state.pinError)}</p>`
+    : "";
+
+  return `
+    <section class="pin-card" aria-label="${label} PIN gate">
+      <h1 class="pin-title">${label} access</h1>
+      <p class="pin-subtitle">Enter the 4-digit PIN to continue.</p>
+      ${errorHtml}
+      <form id="pin-form" class="pin-form" autocomplete="off">
+        <input
+          type="password"
+          id="pin-input"
+          class="pin-input"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          maxlength="4"
+          placeholder="••••"
+          aria-label="4-digit PIN"
+          required
+          autofocus
+        />
+        <button type="submit" class="btn-primary scan-btn">Unlock</button>
+      </form>
+    </section>
+  `;
+}
+
+function renderLockBar() {
+  return `
+    <div class="lock-bar">
+      <button type="button" id="lock-page-btn" class="btn-lock">Lock</button>
+    </div>
+  `;
+}
+
+function getPageType() {
+  if (typeof document === "undefined" || !document.body) return "student";
+  return document.body.dataset.page || "student";
+}
+
+function renderDemoControls() {
+  const toggleBtn = document.getElementById("demo-toggle");
+  const panel = document.getElementById("demo-panel");
+  const summary = document.getElementById("demo-summary");
+  const timeSelect = document.getElementById("demo-time-select");
+  const studentSelect = document.getElementById("demo-student-select");
+
+  if (!toggleBtn || !panel || !summary || !timeSelect || !studentSelect) {
+    return;
+  }
+
+  toggleBtn.setAttribute("aria-expanded", String(state.demoControlsOpen));
+  panel.hidden = !state.demoControlsOpen;
+
+  timeSelect.value = String(state.demoTime);
+
+  if (studentSelect.options.length === 0) {
+    studentSelect.innerHTML = state.students
+      .map((s) => `<option value="${s.id}">${escapeHtml(s.name)} (${escapeHtml(s.room)})</option>`)
+      .join("");
+  }
+  studentSelect.value = state.selectedStudentId;
+
+  const student = getSelectedStudent();
+  const timeLabel = DEMO_TIME_LABELS[state.demoTime] || "Custom";
+  summary.textContent = `${timeLabel} · ${student.name}`;
+}
+
 function renderActiveView() {
   const viewRoot = document.getElementById("view-root");
   if (!viewRoot) return;
 
-  if (state.activeTab === "student") {
+  const page = getPageType();
+
+  if (PAGE_PINS[page] && !isPageUnlocked(page)) {
+    stopQrTimer();
+    viewRoot.innerHTML = renderPinScreen(page);
+    return;
+  }
+
+  if (page === "student") {
     viewRoot.innerHTML = renderStudentView();
     syncStudentQrPanel();
     return;
@@ -934,26 +1171,36 @@ function renderActiveView() {
 
   stopQrTimer();
 
-  if (state.activeTab === "volunteer") {
-    viewRoot.innerHTML = renderVolunteerView();
+  if (page === "volunteer") {
+    viewRoot.innerHTML = renderLockBar() + renderVolunteerView();
     return;
   }
 
-  viewRoot.innerHTML = renderAdminView();
+  viewRoot.innerHTML = renderLockBar() + renderAdminView();
 }
 
 function render() {
-  renderDemoControls();
-  renderTabs();
+  const page = getPageType();
+  const demoSection = document.querySelector(".demo-controls");
+  const unlocked = isPageUnlocked(page);
+
+  if (demoSection) {
+    demoSection.hidden = !unlocked;
+  }
+
+  if (unlocked) {
+    renderDemoControls();
+  }
   renderActiveView();
 }
 
-function initShell() {
+function initApp() {
+  loadState();
+
   const toggleBtn = document.getElementById("demo-toggle");
   const timeSelect = document.getElementById("demo-time-select");
   const studentSelect = document.getElementById("demo-student-select");
   const resetBtn = document.getElementById("demo-reset-btn");
-  const tabBar = document.querySelector(".tab-bar");
 
   if (toggleBtn) {
     toggleBtn.addEventListener("click", () => {
@@ -966,6 +1213,7 @@ function initShell() {
     timeSelect.addEventListener("change", (e) => {
       const val = e.target.value;
       state.demoTime = val === "real time" ? "real time" : Number(val);
+      saveState();
       render();
     });
   }
@@ -975,6 +1223,7 @@ function initShell() {
       state.selectedStudentId = e.target.value;
       state.qrPanel = { open: false, meal: null };
       clearScanResult();
+      saveState();
       render();
     });
   }
@@ -982,15 +1231,6 @@ function initShell() {
   if (resetBtn) {
     resetBtn.addEventListener("click", () => {
       resetData();
-      render();
-    });
-  }
-
-  if (tabBar) {
-    tabBar.addEventListener("click", (e) => {
-      const btn = e.target.closest(".tab-btn");
-      if (!btn) return;
-      state.activeTab = btn.dataset.tab;
       render();
     });
   }
@@ -1004,12 +1244,14 @@ function initShell() {
         const student = getSelectedStudent();
         generateToken(student, mealKey);
         state.qrPanel = { open: true, meal: mealKey };
+        saveState();
         render();
         return;
       }
 
       if (e.target.closest("#qr-hide-btn")) {
         state.qrPanel = { open: false, meal: null };
+        saveState();
         render();
         return;
       }
@@ -1041,6 +1283,12 @@ function initShell() {
         return;
       }
 
+      if (e.target.closest("#lock-page-btn")) {
+        lockPage(getPageType());
+        render();
+        return;
+      }
+
       const copyBtn = e.target.closest("#qr-copy-btn");
       if (copyBtn) {
         const student = getSelectedStudent();
@@ -1064,11 +1312,37 @@ function initShell() {
         if (resultsEl) resultsEl.innerHTML = renderManualResults();
       }
     });
+
+    viewRoot.addEventListener("submit", (e) => {
+      if (e.target.id === "pin-form") {
+        e.preventDefault();
+        const pinInput = document.getElementById("pin-input");
+        const entered = pinInput ? pinInput.value : "";
+        unlockPage(getPageType(), entered);
+        render();
+        return;
+      }
+
+      if (e.target.id === "paste-token-form") {
+        e.preventDefault();
+        const tokenInput = document.getElementById("paste-token-input");
+        const tokenStr = tokenInput ? tokenInput.value : "";
+        validateTokenString(tokenStr);
+        render();
+      }
+    });
   }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === STORAGE_KEY) {
+      loadState();
+      render();
+    }
+  });
 
   render();
 }
 
 if (typeof document !== "undefined") {
-  document.addEventListener("DOMContentLoaded", initShell);
+  document.addEventListener("DOMContentLoaded", initApp);
 }
